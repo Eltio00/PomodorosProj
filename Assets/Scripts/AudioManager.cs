@@ -13,6 +13,9 @@ public class AudioManager : MonoBehaviour
     [Header("Audio Sprites")]    
     [SerializeField] private Sprite[] audioSprites;
     
+    [Header("Audio Sources")]
+    [SerializeField] private AudioSource[] audioSources;
+    
     private AudioSource sfxSource;
     private Slider sfxSlider;
     private Slider musicSlider;
@@ -38,6 +41,10 @@ public class AudioManager : MonoBehaviour
         
         sfxText.text = $"{Mathf.RoundToInt(value * 100)}";
         sfxSource.volume = value;
+        foreach (AudioSource audio in  audioSources)
+        {
+            audio.volume = value;
+        }
         if (value <= 0)
         {
             handleImage.sprite = audioSprites[0];

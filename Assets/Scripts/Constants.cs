@@ -73,9 +73,15 @@ public class Constants
 
     public const string TODO_SCROLL = "ToDoScroll";
     public const string TODO_HANDLER_LAYOUT = "ButtonHandlerLayout";
+    
     public const string APPLY = "Apply";
+    public const string APPLY_SESSION = "Apply_Session";
+    public const string APPLY_CONFIRM = "Apply_Confirm";
     public const string APPLY_HOVER = "Apply_Hover";
+    
     public const string CANCEL = "Cancel";
+    public const string CANCEL_SESSION = "Cancel_Session";
+    public const string CANCEL_CONFIRM = "Cancel_Confirm";
     public const string CANCEL_HOVER = "Cancel_Hover";
     public const string POPUP = "PopupNewSession";
 
@@ -83,7 +89,13 @@ public class Constants
     public const string MUSIC_SLIDER = "AudioSliderMusic";
     
     public const string BALOON_SCENE = "Baloon";
+    
     public const string SPACE_PORTAL_SCENE = "Space_Portal";
+    
     public const string MACHINE_HOUSE_SCENE = "Machine_House";
+    
     public const string ANDROMEDA_KATO_SCENE = "Andromeda_Katos";
+    
+    public const string STOP_TIMER = "Stop_Timer";
+    public const string STOP_TIMER_HOVER = "Stop_Timer_Hover";
 }

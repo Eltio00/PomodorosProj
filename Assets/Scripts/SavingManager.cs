@@ -1,156 +1,136 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
-[System.Serializable]
+[Serializable]
 public class ChatMessageData
 {
     public string role;
     public string content;
 }
 
-[System.Serializable]
-public class ToDos {
+[Serializable]
+public class ToDos
+{
     public string toDosText;
     public bool isCompleted;
 }
 
-[System.Serializable]
+[Serializable]
 public class Data
 {
+    public string saveId;
+    public string saveName;
+    public string savedAt;
     public string sceneName;
-    public List<ToDos> toDos;
-    public float pause;
+
     public float time;
+    public float pause;
+    public float studyDuration;
+    public float pauseDuration;
+    public bool isStudyPhase;
+
     public int pomodoros;
+    public List<ToDos> toDos = new List<ToDos>();
     public List<ChatMessageData> poikiConversation = new List<ChatMessageData>();
+}
+
+[Serializable]
+public class SaveSlotInfo
+{
+    public string saveId;
+    public string saveName;
+    public string savedAt;
+    public string sceneName;
 }
 public class SavingManager : MonoBehaviour
 {
-    public void SaveCurrentState(string currentSceneName, List<ToDos> currentToDos, float currentTime, float currentPause,int currentPomodoros, List<ChatMessageData> currentSessionMessages)
+    private const string CurrentConversationFile = "current_conversation.json";
+
+    private string SavesFolder => Path.Combine(Application.persistentDataPath, "Saves");
+    private string PathFor(string saveId) => Path.Combine(SavesFolder, $"save_{saveId}.json");
+
+    // Returns the id of the slot written, or null on failure
+    public string Save(Data data, string saveId = null)
     {
-        Data savingData = new Data();
-        savingData.sceneName = currentSceneName;
-        savingData.pause = currentPause;
-        savingData.toDos = currentToDos;
-        savingData.time = currentTime;
-        savingData.pomodoros = currentPomodoros;
-        string json = JsonUtility.ToJson(savingData);
+        Directory.CreateDirectory(SavesFolder);
 
-        string filePath = Path.Combine(Application.persistentDataPath, "pomodoro_save.json");
+        data.saveId = string.IsNullOrEmpty(saveId) ? DateTime.Now.ToString("yyyyMMdd_HHmmss") : saveId;
+        data.savedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        if (string.IsNullOrWhiteSpace(data.saveName))
+            data.saveName = $"Session {data.savedAt}";
+
         try
         {
-            if (!File.Exists(filePath))
-            {
-                File.Create(filePath).Dispose();
-            }
-            File.WriteAllText(filePath, json);
-            SavePoikiConversation(currentSessionMessages);
+            File.WriteAllText(PathFor(data.saveId), JsonUtility.ToJson(data, true));
+            return data.saveId;
         }
-        catch (System.Exception ex)
+        catch (Exception ex)
         {
-            Debug.LogError($"Errore salvataggio: {ex}");
-        }
-
-    }
-    public string GetSceneName() {
-        try
-        {
-            return JsonUtility.FromJson<Data>(File.ReadAllText(Path.Combine(Application.persistentDataPath, "pomodoro_save.json"))).sceneName;
-        }
-        catch(System.Exception ex)
-        {
-            return ex.ToString();
-        }
-    }
-    public List<ToDos> GetToDos() {
-        try
-        {
-            return JsonUtility.FromJson<Data>(File.ReadAllText(Path.Combine(Application.persistentDataPath, "pomodoro_save.json"))).toDos;
-        }
-        catch (System.Exception ex)
-        {
-
+            Debug.LogError($"Save error: {ex}");
             return null;
         }
     }
-    public float GetTime() {
-        try
-        {
-            return JsonUtility.FromJson<Data>(File.ReadAllText(Path.Combine(Application.persistentDataPath, "pomodoro_save.json"))).time;
-        }
-        catch (System.Exception ex)
-        {
 
-            return -1;
+    public Data Load(string saveId)
+    {
+        string path = PathFor(saveId);
+        if (!File.Exists(path)) return null;
+
+        try { return JsonUtility.FromJson<Data>(File.ReadAllText(path)); }
+        catch (Exception ex)
+        {
+            Debug.LogError($"Load error: {ex}");
+            return null;
         }
     }
-    public float GetPause() {
-        try
-        {
-            return JsonUtility.FromJson<Data>(File.ReadAllText(Path.Combine(Application.persistentDataPath, "pomodoro_save.json"))).pause;
-        }
-        catch (System.Exception ex)
-        {
 
-            return -1;
-        }
-    }
-    public int GetPomodoros() {
-        try
-        {
-            return JsonUtility.FromJson<Data>(File.ReadAllText(Path.Combine(Application.persistentDataPath, "pomodoro_save.json"))).pomodoros;
-        }
-        catch (System.Exception ex)
-        {
+    public List<SaveSlotInfo> ListSaves()
+    {
+        var result = new List<SaveSlotInfo>();
+        if (!Directory.Exists(SavesFolder)) return result;
 
-            return -1;
+        foreach (string file in Directory.GetFiles(SavesFolder, "save_*.json"))
+        {
+            try
+            {
+                Data d = JsonUtility.FromJson<Data>(File.ReadAllText(file));
+                result.Add(new SaveSlotInfo
+                {
+                    saveId = d.saveId,
+                    saveName = d.saveName,
+                    savedAt = d.savedAt,
+                    sceneName = d.sceneName
+                });
+            }
+            catch { /* skip corrupted file */ }
         }
+
+        result.Sort((a, b) => string.Compare(b.savedAt, a.savedAt, StringComparison.Ordinal)); // newest first
+        return result;
     }
+
+    public void Delete(string saveId)
+    {
+        string path = PathFor(saveId);
+        if (File.Exists(path)) File.Delete(path);
+    }
+
+    // Crash-safety autosave of the live conversation (kept separate from the slots)
     public void SavePoikiConversation(List<ChatMessageData> conversation)
     {
-        Data savingData = LoadFullData();
-        savingData.poikiConversation = conversation;
-
-        string json = JsonUtility.ToJson(savingData);
-        string filePath = Path.Combine(Application.persistentDataPath, "pomodoro_save.json");
-
-        try
-        {
-            File.WriteAllText(filePath, json);
-        }
-        catch (System.Exception ex)
-        {
-            Debug.LogError($"Conversation saving error: {ex}");
-        }
+        var wrapper = new Data { poikiConversation = conversation };
+        File.WriteAllText(Path.Combine(Application.persistentDataPath, CurrentConversationFile),
+                          JsonUtility.ToJson(wrapper));
     }
 
     public List<ChatMessageData> GetPoikiConversation()
     {
-        try
-        {
-            Data data = JsonUtility.FromJson<Data>(File.ReadAllText(Path.Combine(Application.persistentDataPath, "pomodoro_save.json")));
-            return data.poikiConversation ?? new List<ChatMessageData>();
-        }
-        catch (System.Exception ex)
-        {
-            return new List<ChatMessageData>();
-        }
-    }
+        string path = Path.Combine(Application.persistentDataPath, CurrentConversationFile);
+        if (!File.Exists(path)) return new List<ChatMessageData>();
 
-    private Data LoadFullData()
-    {
-        string filePath = Path.Combine(Application.persistentDataPath, "pomodoro_save.json");
-        if (!File.Exists(filePath))
-            return new Data();
-
-        try
-        {
-            return JsonUtility.FromJson<Data>(File.ReadAllText(filePath));
-        }
-        catch
-        {
-            return new Data();
-        }
+        try { return JsonUtility.FromJson<Data>(File.ReadAllText(path)).poikiConversation; }
+        catch { return new List<ChatMessageData>(); }
     }
 }

@@ -7,10 +7,10 @@ public class ModelSelector : MonoBehaviour
 
     void Awake()
     {
-        llm.model = ScegliModelloPerPiattaforma();
+        llm.model = SelectModelByPlatform();
     }
 
-    string ScegliModelloPerPiattaforma()
+    string SelectModelByPlatform()
     {
     #if UNITY_ANDROID || UNITY_IOS
         if (SystemInfo.systemMemorySize >= 8000)

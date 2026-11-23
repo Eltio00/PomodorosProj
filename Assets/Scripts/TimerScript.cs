@@ -7,76 +7,82 @@ public class TimerScript : MonoBehaviour
     [SerializeField] private TextMeshProUGUI timerText;
     [SerializeField] private TextMeshProUGUI pauseTimerText;
     [SerializeField] private TextMeshProUGUI studyTmerText;
-    
+
     [SerializeField] private float initialTimer = 0;
     [SerializeField] private GameObject[] arrows;
     [SerializeField] private GameObject timerButtons;
     [SerializeField] private float pauseTimer = 0f;
     [SerializeField] private GameObject pomodorosHandler;
     [SerializeField] private float transitionDelay = 1.5f;
+    [SerializeField] private GameObject stopTimerDring;
+
+    // Assign "PopupNewSession" from the Inspector. GameObject.Find can't see inactive
+    // objects, and Start order between TimerScript and SessionHandler isn't guaranteed.
+    [SerializeField] private GameObject popup;
 
     private float startInitTimer = 0f;
     private float startPauseTimer = 0f;
 
     private bool runningTimer = false;
-    private bool state = true;
+    private bool state = true; // true --> work; false --> pause
     private bool isTransitioning = false;
     private static bool isPomoFinished = false;
 
-    private GameObject popup;
+    private AudioSource alarmSource;
+    [SerializeField] private AudioClip timerEndClip;
     [SerializeField] private SessionHandler _sessionHandler;
+    private bool alarmPlayed = false;
+
+    // Last whole second shown on each label (-1 = force refresh).
+    private int lastTimerSec = -1;
+    private int lastStudySec = -1;
+    private int lastPauseSec = -1;
+
     void Start()
     {
         startInitTimer = initialTimer;
         startPauseTimer = pauseTimer;
-        popup = GameObject.Find(Constants.POPUP);
+        alarmSource = this.GetComponent<AudioSource>();
+
+        if (popup == null)
+            Debug.LogError("[TimerScript] 'popup' is not assigned in the Inspector: the timer will not run.");
     }
 
     void Update()
     {
-        if(popup == null)
+        if (popup == null)
             return;
-        
-        if (popup.gameObject.activeSelf)
+
+        if (popup.activeSelf)
         {
-            int minutes = 0;
-            int seconds = 0;
-            // Setting initial timer
-            minutes = Mathf.FloorToInt(initialTimer / 60);
-            seconds = Mathf.FloorToInt(initialTimer % 60);
-            studyTmerText.text = string.Format("{0:00}:{1:00}", minutes, seconds);
-            
-            // Setting pause timer
-            minutes = Mathf.FloorToInt(pauseTimer / 60);
-            seconds = Mathf.FloorToInt(pauseTimer % 60);
-            pauseTimerText.text = string.Format("{0:00}:{1:00}", minutes, seconds);
-            
+            SetTimeLabel(studyTmerText, initialTimer, ref lastStudySec);
+            SetTimeLabel(pauseTimerText, pauseTimer, ref lastPauseSec);
             return;
         }
-        
-        if (!isTransitioning && !popup.gameObject.activeSelf)
-        {
-            float currentTimer = state ? initialTimer : pauseTimer;
-            currentTimer = ExpireTimer(currentTimer);
 
-            if (state)
-                initialTimer = currentTimer;
-            else
-                pauseTimer = currentTimer;
+        bool wasState = state;
 
-            int minutes = Mathf.FloorToInt(currentTimer / 60);
-            int seconds = Mathf.FloorToInt(currentTimer % 60);
-            timerText.text = string.Format("{0:00}:{1:00}", minutes, seconds);
-        }
+        float currentTimer = wasState ? initialTimer : pauseTimer;
+        currentTimer = ExpireTimer(currentTimer);
+
+        if (wasState)
+            initialTimer = currentTimer;
         else
-        {
-            float currentTimer = state ? startPauseTimer : startInitTimer;
+            pauseTimer = currentTimer;
 
-            int minutes = Mathf.FloorToInt(currentTimer / 60);
-            int seconds = Mathf.FloorToInt(currentTimer % 60);
-            timerText.text = string.Format("{0:00}:{1:00}", minutes, seconds);
+        SetTimeLabel(timerText, currentTimer, ref lastTimerSec);
+    }
 
-        }
+    // Rewrites the label only when the whole second changes (once per second,
+    // instead of a string.Format allocation on every frame).
+    private static void SetTimeLabel(TMP_Text label, float time, ref int lastSec)
+    {
+        int totalSeconds = Mathf.FloorToInt(time);
+        if (totalSeconds == lastSec)
+            return;
+
+        lastSec = totalSeconds;
+        label.text = string.Format("{0:00}:{1:00}", totalSeconds / 60, totalSeconds % 60);
     }
 
     private float ExpireTimer(float time)
@@ -90,33 +96,36 @@ public class TimerScript : MonoBehaviour
             }
             else
             {
-                StartCoroutine(TransitionToNextState());
+                if (state)
+                {
+                    pauseTimer = startPauseTimer;
+                    state = false;
+                }
+                else
+                {
+                    initialTimer = startInitTimer;
+                    state = true;
+                }
+
+                runningTimer = false;
+                if (!alarmPlayed)
+                    PlayAlarmLoop();
             }
         }
         return time;
     }
 
-    private IEnumerator TransitionToNextState()
+    private void PlayAlarmLoop()
     {
-        isTransitioning = true;
-        yield return new WaitForSeconds(transitionDelay);
-
-        if (state)
+        if (!alarmSource.isPlaying && !alarmPlayed)
         {
-            pauseTimer = startPauseTimer;
-            state = false;
+            _sessionHandler.DeactivateHandlingButtons();
+            stopTimerDring.SetActive(true);
+            alarmSource.clip = timerEndClip;
+            alarmSource.loop = true;
+            alarmSource.Play();
+            alarmPlayed = true;
         }
-        else
-        {
-            initialTimer = startInitTimer;
-            state = true;
-            isPomoFinished = true;
-
-            if (SessionHandler.GetPomodorosCounter() <= 1)
-                runningTimer = false;
-        }
-
-        isTransitioning = false;
     }
 
     public void StratTimer()
@@ -125,6 +134,19 @@ public class TimerScript : MonoBehaviour
         arrows[0].gameObject.SetActive(false);
         arrows[1].gameObject.SetActive(false);
         pomodorosHandler.SetActive(false);
+    }
+
+    public void StopTimerSound()
+    {
+        if (alarmSource.isPlaying)
+        {
+            alarmPlayed = false;
+            _sessionHandler.ActivateHandlingButtons();
+            stopTimerDring.SetActive(false);
+            alarmSource.clip = null;
+            alarmSource.Stop();
+            alarmSource.loop = false;
+        }
     }
 
     public void PauseTimer()
@@ -166,7 +188,7 @@ public class TimerScript : MonoBehaviour
     {
         initialTimer += time;
     }
-    
+
     public void DecreseStudyTime(float time)
     {
         initialTimer -= time;
@@ -177,6 +199,7 @@ public class TimerScript : MonoBehaviour
     {
         initialTimer += time;
     }
+
     public void DecresePauseTime(float time)
     {
         pauseTimer -= time;
@@ -207,6 +230,20 @@ public class TimerScript : MonoBehaviour
         popup.SetActive(false);
         _sessionHandler.QuitPopup();
     }
-    
+
     public float GetPauseTimer() { return pauseTimer; }
+    public float GetStudyDuration() { return startInitTimer; }
+    public float GetPauseDuration() { return startPauseTimer; }
+    public bool IsStudyPhase() { return state; }
+
+    public void RestoreState(float studyDuration, float pauseDuration,
+        float remainingStudy, float remainingPause, bool isStudyPhase)
+    {
+        startInitTimer = studyDuration;
+        startPauseTimer = pauseDuration;
+        initialTimer = remainingStudy;
+        pauseTimer = remainingPause;
+        state = isStudyPhase;
+        runningTimer = false; // loaded in pause, the user presses start to resume
+    }
 }

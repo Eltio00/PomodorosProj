@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.IO;
+using System.Threading.Tasks;
 
 public class PoikiManager : MonoBehaviour
 {
@@ -24,7 +25,11 @@ public class PoikiManager : MonoBehaviour
 
     private Dictionary<string, HashSet<string>> notesIndex = new Dictionary<string, HashSet<string>>();
 
-    
+    // Dirty flags: on pause/quit we write only what actually changed.
+    private bool historyDirty = false;
+    private bool ragDirty = false;
+    private bool indexDirty = false;
+
     async void Start()
     {
         // set the save path BEFORE calling SaveHistory/LoadHistory
@@ -39,7 +44,7 @@ public class PoikiManager : MonoBehaviour
         IsModelReady = true;
     }
 
-    async System.Threading.Tasks.Task LoadPersistedData()
+    async Task LoadPersistedData()
     {
         try
         {
@@ -62,12 +67,28 @@ public class PoikiManager : MonoBehaviour
         }
     }
 
+    // Saves only what changed since the last save.
     public void SavePersistedData()
     {
-        _ = llmAgent.SaveHistory();
-        rag.Save(RagDataFile);
-        SaveNotesIndex();
-        Debug.Log("Chat history, RAG notes and index saved.");
+        if (!historyDirty && !ragDirty && !indexDirty)
+            return;
+
+        if (historyDirty)
+        {
+            _ = llmAgent.SaveHistory();
+            historyDirty = false;
+        }
+        if (ragDirty)
+        {
+            rag.Save(RagDataFile);
+            ragDirty = false;
+        }
+        if (indexDirty)
+        {
+            SaveNotesIndex();
+            indexDirty = false;
+        }
+        Debug.Log("Poiki: pending data saved.");
     }
 
     // --- Notes index management (to avoid duplicates) ---
@@ -81,16 +102,14 @@ public class PoikiManager : MonoBehaviour
         }
     }
 
-    bool NoteAlreadyExists(string noteText, string temaId)
+    bool NoteAlreadyExists(string hash, string temaId)
     {
-        string hash = ComputeNoteHash(noteText);
         return notesIndex.TryGetValue(temaId, out HashSet<string> hashesForTema)
                && hashesForTema.Contains(hash);
     }
 
-    void RegisterNote(string noteText, string temaId)
+    void RegisterNote(string hash, string temaId)
     {
-        string hash = ComputeNoteHash(noteText);
         if (!notesIndex.ContainsKey(temaId))
             notesIndex[temaId] = new HashSet<string>();
         notesIndex[temaId].Add(hash);
@@ -102,6 +121,16 @@ public class PoikiManager : MonoBehaviour
     [System.Serializable]
     private class NotesIndexWrapper { public List<NotesIndexEntry> entries; }
 
+    // Writes to a temp file first, then swaps it in, so a kill mid-write
+    // can't leave a truncated file behind.
+    private static void WriteAllTextSafe(string path, string content)
+    {
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, content);
+        if (File.Exists(path)) File.Delete(path);
+        File.Move(tmp, path);
+    }
+
     void SaveNotesIndex()
     {
         var wrapper = new NotesIndexWrapper { entries = new List<NotesIndexEntry>() };
@@ -110,52 +139,83 @@ public class PoikiManager : MonoBehaviour
 
         string json = JsonUtility.ToJson(wrapper);
         string path = Path.Combine(Application.persistentDataPath, NotesIndexFile);
-        File.WriteAllText(path, json);
+        WriteAllTextSafe(path, json);
     }
 
     void LoadNotesIndex()
     {
         string path = Path.Combine(Application.persistentDataPath, NotesIndexFile);
+        string tmp = path + ".tmp";
+
+        // Recovery: a crash between delete and move leaves only the temp file.
+        if (!File.Exists(path) && File.Exists(tmp))
+            File.Move(tmp, path);
+
         if (!File.Exists(path))
         {
             Debug.Log("No previous notes index found, starting empty.");
             return;
         }
 
-        string json = File.ReadAllText(path);
-        var wrapper = JsonUtility.FromJson<NotesIndexWrapper>(json);
-        notesIndex = new Dictionary<string, HashSet<string>>();
-        foreach (var entry in wrapper.entries)
-            notesIndex[entry.temaId] = new HashSet<string>(entry.hashes);
-
-        Debug.Log("Notes index loaded.");
+        try
+        {
+            string json = File.ReadAllText(path);
+            var wrapper = JsonUtility.FromJson<NotesIndexWrapper>(json);
+            notesIndex = new Dictionary<string, HashSet<string>>();
+            if (wrapper?.entries != null)
+            {
+                foreach (var entry in wrapper.entries)
+                    notesIndex[entry.temaId] = new HashSet<string>(entry.hashes ?? new List<string>());
+            }
+            Debug.Log("Notes index loaded.");
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning("Notes index unreadable, starting empty: " + e.Message);
+            notesIndex = new Dictionary<string, HashSet<string>>();
+        }
     }
 
     // --- Notes and chat ---
 
+    // Kept for compatibility: normalizes off the main thread, then saves.
     public async void SaveNote(string noteText, string temaId)
     {
-        string normalizedText = TextNormalizer.NormalizeForChunking(noteText);
+        string normalizedText = await Task.Run(() => TextNormalizer.NormalizeForChunking(noteText));
+        await SaveNoteAsync(normalizedText, temaId);
+    }
 
-        if (NoteAlreadyExists(normalizedText, temaId))
+    // Expects text ALREADY normalized (the caller does it in the background).
+    // Returns false if the note was a duplicate.
+    public async Task<bool> SaveNoteAsync(string normalizedText, string temaId)
+    {
+        string hash = ComputeNoteHash(normalizedText);
+
+        if (NoteAlreadyExists(hash, temaId))
         {
             Debug.Log($"Note already present in topic '{temaId}', skipping insertion.");
-            return;
+            return false;
         }
 
         Debug.Log($"[DEBUG] First 300 chars of normalized text: {normalizedText.Substring(0, Mathf.Min(300, normalizedText.Length))}");
 
         await rag.Add(normalizedText, temaId);
-        RegisterNote(normalizedText, temaId);
+        RegisterNote(hash, temaId);
+        ragDirty = true;
+        indexDirty = true;
         Debug.Log($"Poiki has added the note to the topic '{temaId}'.");
 
         rag.Save(RagDataFile);
         SaveNotesIndex();
+        ragDirty = false;
+        indexDirty = false;
+        return true;
     }
 
     public async void AskTheModel(string userQuery, string temaId)
     {
         conversationHistory.Add(new ChatMessageData { role = "user", content = userQuery });
+        historyDirty = true;
 
         rag.ReturnChunks(true);
         (string[] chunkFound, float[] distances) = await rag.Search(userQuery, 10, temaId);
@@ -163,10 +223,11 @@ public class PoikiManager : MonoBehaviour
         Debug.Log($"Retrieved {chunkFound.Length} chunks for query '{userQuery}':");
         for (int i = 0; i < chunkFound.Length; i++)
             Debug.Log($"  [{i}] (distance: {distances[i]:F3}) {chunkFound[i]}");
-        string context = "Poiki has found some relevant notes:\n";
+
+        var context = new StringBuilder("Poiki has found some relevant notes:\n");
         IsReplyDone = false;
         foreach (string chunk in chunkFound)
-            context += $"- {chunk}\n";
+            context.Append("- ").Append(chunk).Append('\n');
 
         string finalPrompt = $"{context}\nUser Query: {userQuery}";
 
@@ -176,7 +237,6 @@ public class PoikiManager : MonoBehaviour
     void OnStreamingReply(string partialText)
     {
         text = partialText;
-        Debug.Log("... Poiki is answering: " + partialText);
     }
 
     void OnReplyDone()
@@ -188,6 +248,7 @@ public class PoikiManager : MonoBehaviour
         conversationHistory.Add(new ChatMessageData { role = "assistant", content = text });
 
         _ = llmAgent.SaveHistory();
+        historyDirty = false;
     }
 
     void OnApplicationQuit()
@@ -198,8 +259,9 @@ public class PoikiManager : MonoBehaviour
     void OnApplicationPause(bool pauseStatus)
     {
         if (pauseStatus)
-            SavePersistedData();
+            SavePersistedData(); // no-op when nothing changed
     }
+
     public List<ChatMessageData> GetConversationHistory()
     {
         return conversationHistory;
@@ -210,6 +272,7 @@ public class PoikiManager : MonoBehaviour
         conversationHistory = savedConversation ?? new List<ChatMessageData>();
         pomodoroChatController.RestoreConversationHistory(conversationHistory);
     }
+
     public void ClearConversation()
     {
         conversationHistory.Clear();
@@ -218,21 +281,24 @@ public class PoikiManager : MonoBehaviour
         if (File.Exists(chatHistoryPath))
             File.Delete(chatHistoryPath);
 
+        historyDirty = false;
         savingManager.SavePoikiConversation(conversationHistory);
 
         Debug.Log("Poiki conversation history cleared.");
     }
-    
+
     public void ClearAllNotes()
     {
         rag.Clear();
         notesIndex.Clear();
 
-        string ragPath = RagDataFile;
         rag.Save(RagDataFile);
         string indexPath = Path.Combine(Application.persistentDataPath, NotesIndexFile);
         if (File.Exists(indexPath))
             File.Delete(indexPath);
+
+        ragDirty = false;
+        indexDirty = false;
 
         Debug.Log("All Poiki notes cleared (all topics).");
     }

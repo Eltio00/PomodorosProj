@@ -67,10 +67,7 @@ public class ToDosScript : MonoBehaviour
         generalToggle.onValueChanged.AddListener((isOn) =>
         {
             CheckItem(todoInputField, isOn, newToDo);
-
-            if (checkmarkImage != null)
-                checkmarkImage.sprite = isOn ? checkedSprite : uncheckedSprite;
-        });
+        }); 
 
         EventTrigger trigger = todoInputField.gameObject.AddComponent<EventTrigger>();
         EventTrigger.Entry entry = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };

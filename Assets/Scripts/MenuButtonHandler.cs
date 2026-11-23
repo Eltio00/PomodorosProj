@@ -1,5 +1,8 @@
+using System.Collections;
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 public class MenuButtonHandler : MonoBehaviour
 {
@@ -13,34 +16,82 @@ public class MenuButtonHandler : MonoBehaviour
     [SerializeField] private GameObject menuButton;
     [SerializeField] private GameObject menuPanel;
     [SerializeField] private GameObject creditsPanel;
+
+    [SerializeField] private GameObject loadPopup;
+    [SerializeField] private TMP_InputField saveNameInput; // optional
+
+    private static string pendingLoadId;
+
+    void Start()
+    {
+        
+        if (!string.IsNullOrEmpty(pendingLoadId))
+        {
+            Data data = savingManager.Load(pendingLoadId);
+            pendingLoadId = null;
+            if (data != null) StartCoroutine(ApplyWhenReady(data));
+        }
+        loadPopup.SetActive(false);
+    }
+
     public void SaveSession()
     {
-        string currentScene = sceneHandler.GetCurrentScene().name;
-        List<ToDos> currentToDos = toDosHandler.GetCurrentToDos();
-        float currentTime = pomodoroTimer.GetCurrentTime();
-        float currentSeconds = pomodoroTimer.GetPauseTimer();
-        int currentPomodoros = SessionHandler.GetPomodorosCounter();
-        List<ChatMessageData> currentConversation = poikiManager.GetConversationHistory();
-
-        savingManager.SaveCurrentState(currentScene, currentToDos, currentTime, currentSeconds, currentPomodoros, currentConversation);
-
-        Debug.Log("Game saved successfully.");
-    }
-    
-    public void LoadSession()
-    {
-        string savedScene = savingManager.GetSceneName();
-
-        if (string.IsNullOrEmpty(savedScene) || savedScene != Constants.BALOON_SCENE)
+        Data data = new Data
         {
-            sceneHandler.SetScene(savedScene);
+            saveName = saveNameInput != null ? saveNameInput.text : null,
+            sceneName = SceneManager.GetActiveScene().name,
+            time = pomodoroTimer.GetCurrentTime(),
+            pause = pomodoroTimer.GetPauseTimer(),
+            studyDuration = pomodoroTimer.GetStudyDuration(),
+            pauseDuration = pomodoroTimer.GetPauseDuration(),
+            isStudyPhase = pomodoroTimer.IsStudyPhase(),
+            pomodoros = SessionHandler.GetPomodorosCounter(),
+            toDos = toDosHandler.GetCurrentToDos(),
+            poikiConversation = poikiManager.GetConversationHistory()
+        };
+
+        string id = savingManager.Save(data);
+        Debug.Log(id != null ? $"Session saved ({id})." : "Save failed.");
+    }
+
+    public void LoadSession(string saveId)
+    {
+        Data data = savingManager.Load(saveId);
+        if (data == null) return;
+
+        if (data.sceneName != SceneManager.GetActiveScene().name)
+        {
+            pendingLoadId = saveId;
+            SceneManager.LoadScene(data.sceneName);
             return;
         }
-        sessionHandler.OpenFromLoad();
-        RestoreSessionData();
+
+        StartCoroutine(ApplyWhenReady(data));
     }
 
-    private void RestoreSessionData()
+    private IEnumerator ApplyWhenReady(Data data)
+    {
+        yield return new WaitUntil(() => poikiManager.IsModelReady);
+
+        toDosHandler.LoadToDos(data.toDos);
+        pomodoroTimer.RestoreState(data.studyDuration, data.pauseDuration,
+                                   data.time, data.pause, data.isStudyPhase);
+        sessionHandler.SetPomodorosCounter(data.pomodoros);
+        poikiManager.RestoreConversationHistory(data.poikiConversation);
+
+        Debug.Log($"Session '{data.saveName}' restored.");
+    }
+    
+    public void OpenLoadDialog()
+    {
+        loadPopup.SetActive(true);
+    }
+    public void CloseLoadDialog()
+    {
+        loadPopup.SetActive(false);
+    }
+
+    /*private void RestoreSessionData()
     {
         List<ToDos> savedToDos = savingManager.GetToDos();
         float savedTime = savingManager.GetTime();
@@ -68,7 +119,7 @@ public class MenuButtonHandler : MonoBehaviour
         poikiManager.RestoreConversationHistory(savedConversation);
 
         Debug.Log("Session restored successfully.");
-    }
+    }*/
 
     public void OpenMenu()
     {

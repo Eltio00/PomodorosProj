@@ -30,6 +30,7 @@ public class ButtonHoverHandler : MonoBehaviour
     [SerializeField] private Sprite newSessionImg;
     [SerializeField] private Sprite applyImg;
     [SerializeField] private Sprite cancelImg;
+    [SerializeField] private Sprite stopTimerImg;
 
     [Header("Press Simulation")]
     [SerializeField] private float pressDuration = 0.15f;
@@ -63,7 +64,7 @@ public class ButtonHoverHandler : MonoBehaviour
 
         foreach (Button btn in tmpBtns)
         {
-            Debug.Log($"[Debug Text] Button Name: {btn.name}");
+            //Debug.Log($"[Debug Text] Button Name: {btn.name}");
             Image img = btn.GetComponent<Image>();
 
             if (img == null || img.sprite == null)
@@ -72,7 +73,7 @@ public class ButtonHoverHandler : MonoBehaviour
             AddToButtonMap(img.sprite.name, btn);
             btn.onClick.AddListener(() => OnButtonClicked(btn));
             if (btn.name.Contains("Stop") || btn.name.Contains("Play") ||
-                btn.name.Contains("Pause"))
+                btn.name.Contains("Pause") || btn.name.Contains("StopTimer"))
                 btn.gameObject.SetActive(false);
         }
         menuOpen.SetActive(false);
@@ -102,6 +103,7 @@ public class ButtonHoverHandler : MonoBehaviour
         if (btnName.Contains(Constants.NEW_SESSION)) allButtonsHovered[btn] = newSessionImg;
         if (btnName.Contains(Constants.APPLY)) allButtonsHovered[btn] = applyImg;
         if (btnName.Contains(Constants.CANCEL)) allButtonsHovered[btn] = cancelImg;
+        if (btnName.Contains(Constants.STOP_TIMER)) allButtonsHovered[btn] = stopTimerImg;
     }
 
     public void OnButtonClicked(Button btn)

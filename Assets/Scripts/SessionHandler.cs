@@ -79,5 +79,10 @@ public class SessionHandler : MonoBehaviour
         foreach (GameObject btn in timerBtns)  
             btn.SetActive(true);
     }
+    public void DeactivateHandlingButtons()
+    {
+        foreach (GameObject btn in timerBtns)  
+            btn.SetActive(false);
+    }
     public void QuitPopup(){ newSessionBtn.SetActive(true);}
 }
